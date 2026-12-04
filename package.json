@@ -1,6 +1,6 @@
 {
   "name": "@cloud-idaas/core-alibabacloud-authentication-plugin",
-  "version": "0.1.0-beta.3",
+  "version": "0.1.1-beta.0",
   "description": "IDaaS core-alibabacloud-authentication-plugin for TypeScript and JavaScript (Node.js)",
   "license": "Apache-2.0",
   "type": "commonjs",
@@ -59,7 +59,7 @@
     "prettier": "3.6.2"
   },
   "dependencies": {
-    "@cloud-idaas/core-sdk": "0.1.0-beta.3",
+    "@cloud-idaas/core-sdk": "0.1.1-beta.0",
     "@alicloud/credentials": "2.4.7",
     "@alicloud/eiam20211201": "3.0.0",
     "@alicloud/openapi-core": "1.0.8",

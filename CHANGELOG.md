@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1-beta.0 (Unreleased)
+
+- Use Core SDK 0.1.1-beta.0.
+
 ## 0.1.0-beta.3
 
 - Use the plugin repository name and build version in User-Agent extensions while retaining the official Alibaba Cloud base.
