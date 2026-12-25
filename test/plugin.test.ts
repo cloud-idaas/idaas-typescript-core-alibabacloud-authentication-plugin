@@ -4,6 +4,8 @@ import Credential, { Config as CredentialConfig } from '@alicloud/credentials';
 import Client, { GenerateOauthTokenResponse } from '@alicloud/eiam20211201';
 import {
   ClientException,
+  ServerException,
+  classifyError,
   type IDaaSClientConfig,
   IDaaSCredentialProviderFactory,
 } from '@cloud-idaas/core-sdk';
@@ -192,6 +194,81 @@ describe('Alibaba Cloud authentication plugin', () => {
     assert.equal(calls, 1);
     await factory.close();
   });
+  it('preserves safe OpenAPI codes and IDs from the operation fallback without raw details', async () => {
+    for (const [statusCode, Code, kind] of [
+      [400, 'Throttling.User', 'throttling'],
+      [500, 'UnauthorizedOperation', 'auth_denied'],
+      [503, 'IAM.Unknown', 'transient'],
+      [403, 'free text', 'auth_denied'],
+    ] as const) {
+      const plugin = new AlibabaOpenApiCredentialProvider({
+        tokenOperation: async () => {
+          throw {
+            statusCode,
+            data: { Code, RequestId: 'reqpre_1', Message: 'private-message' },
+            headers: { 'X-IDaaS-Request-Id': 'secondary', 'Retry-After': '3' },
+          };
+        },
+      });
+      await assert.rejects(plugin.getToken(config(), 'resource|read'), (error: unknown) => {
+        assert(error instanceof (statusCode >= 500 ? ServerException : ClientException));
+        assert.equal(error.errorCode, Code === 'free text' ? 'HTTP_403' : Code);
+        assert.equal(classifyError(error).kind, kind);
+        assert.equal(error.requestId, 'reqpre_1');
+        assert.equal(error.retryAfterMs, 3000);
+        assert(!JSON.stringify(error).includes('private-message'));
+        return true;
+      });
+      await plugin.close();
+    }
+  });
+  it('detects embedded POP failures and retries injected OpenAPI throttling only in Core warmup', async () => {
+    let calls = 0;
+    const plugin = new AlibabaOpenApiCredentialProvider({
+      tokenOperation: async () => {
+        if (++calls === 1) return { body: { code: 401 } };
+        if (calls === 2)
+          throw {
+            statusCode: 400,
+            Code: 'Throttling.Api',
+            headers: { 'X-IDaaS-Request-Id': 'reqdaily_plugin' },
+          };
+        return response();
+      },
+    });
+    const warnings: unknown[] = [];
+    const factory = new IDaaSCredentialProviderFactory({
+      plugins: [plugin],
+      cache: {
+        random: () => 0,
+        sleep: async () => {},
+        logger: {
+          info() {},
+          warn(event, fields) {
+            if (event === 'factory_warmup_retry') warnings.push(fields);
+          },
+          error() {},
+        },
+      },
+    });
+    try {
+      await assert.rejects(plugin.getToken(config(), 'resource|read'), { statusCode: 401 });
+      await factory.init(config());
+      assert.equal(calls, 3);
+      assert.deepEqual(warnings, [
+        {
+          attempt: 1,
+          maxAttempts: 4,
+          errorCode: 'Throttling.Api',
+          requestId: 'reqdaily_plugin',
+          nextBackoffMs: 250,
+        },
+      ]);
+    } finally {
+      await factory.close();
+      await plugin.close();
+    }
+  });
   it('classifies official errors by status and discards raw errors containing sensitive data', async () => {
     const plugin = new AlibabaOpenApiCredentialProvider({
       tokenOperation: async () => {
@@ -204,6 +281,54 @@ describe('Alibaba Cloud authentication plugin', () => {
       assert(!error.message.includes('private-secret'));
       return true;
     });
+  });
+  it('preserves header-only request IDs and retry delays through the official client', async () => {
+    let calls = 0;
+    const server = createServer((request, response) => {
+      calls++;
+      request.resume();
+      response.writeHead(503, {
+        'Content-Type': 'application/json',
+        'X-IDaaS-Request-Id': 'reqpre_official',
+        'Retry-After': '3',
+        Connection: 'close',
+      });
+      response.end(JSON.stringify({ Code: 'Throttling.Api', Message: 'private-message' }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    assert(address && typeof address === 'object');
+    const plugin = new AlibabaOpenApiCredentialProvider({
+      credential: new Credential(
+        new CredentialConfig({
+          type: 'access_key',
+          accessKeyId: 'test-ak',
+          accessKeySecret: 'test-secret',
+        }),
+      ),
+    });
+    try {
+      await assert.rejects(
+        plugin.getToken(
+          { ...config(), openApiEndpoint: `http://127.0.0.1:${address.port}` },
+          'resource|read',
+        ),
+        (error: unknown) => {
+          assert(error instanceof ServerException);
+          assert.equal(error.statusCode, 503);
+          assert.equal(error.errorCode, 'Throttling.Api');
+          assert.equal(classifyError(error).kind, 'throttling');
+          assert.equal(error.requestId, 'reqpre_official');
+          assert.equal(error.retryAfterMs, 3000);
+          assert(!JSON.stringify(error).includes('private-message'));
+          return true;
+        },
+      );
+      assert.equal(calls, 1);
+    } finally {
+      await plugin.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
   it('sends GenerateOauthToken requests to a local server using a real official client', async () => {
     let action = '';

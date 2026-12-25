@@ -1,6 +1,6 @@
 {
   "name": "@cloud-idaas/core-alibabacloud-authentication-plugin",
-  "version": "0.1.1-beta.0",
+  "version": "0.1.2-beta.0",
   "description": "IDaaS core-alibabacloud-authentication-plugin for TypeScript and JavaScript (Node.js)",
   "license": "Apache-2.0",
   "type": "commonjs",
@@ -44,7 +44,8 @@
     "validate:workspace": "node scripts/validate-workspace.cjs",
     "prepublishOnly": "npm run release:check",
     "validate:repository": "node scripts/validate-workspace.cjs --target idaas-typescript-core-alibabacloud-authentication-plugin",
-    "check:language": "node scripts/check-language.cjs"
+    "check:language": "node scripts/check-language.cjs",
+    "audit:deps": "npm audit --omit=dev --audit-level=low && npm audit --include=dev --audit-level=high"
   },
   "devDependencies": {
     "typescript": "5.9.3",
@@ -59,7 +60,7 @@
     "prettier": "3.6.2"
   },
   "dependencies": {
-    "@cloud-idaas/core-sdk": "0.1.1-beta.0",
+    "@cloud-idaas/core-sdk": "0.1.2-beta.0",
     "@alicloud/credentials": "2.4.7",
     "@alicloud/eiam20211201": "3.0.0",
     "@alicloud/openapi-core": "1.0.8",
@@ -76,5 +77,10 @@
   "homepage": "https://github.com/cloud-idaas/idaas-typescript-core-alibabacloud-authentication-plugin#readme",
   "bugs": {
     "url": "https://github.com/cloud-idaas/idaas-typescript-core-alibabacloud-authentication-plugin/issues"
+  },
+  "overrides": {
+    "mocha": {
+      "serialize-javascript": "7.1.3"
+    }
   }
 }

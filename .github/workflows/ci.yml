@@ -32,5 +32,7 @@ jobs:
           package-manager-cache: false
       - name: Pin npm
         run: npm install --global npm@11.21.1
+      - name: Audit locked dependencies
+        run: npm run audit:deps
       - name: Validate against published upstream packages
         run: node scripts/validate-ci.cjs

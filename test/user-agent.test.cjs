@@ -67,26 +67,17 @@ async function requestUserAgent(httpConfiguration, custom = false) {
 }
 
 describe('Official OpenAPI User-Agent propagation', () => {
-  it('sends the official runtime base once when the custom operation is omitted or null', async () => {
+  it('sends the unified plugin-first User-Agent without official prefixes when custom operation is omitted or null', async () => {
     const previous = os.hostname;
     os.hostname = () => 'local-node';
     try {
+      const expectedPrefix = `idaas-typescript-core-alibabacloud-authentication-plugin/${getSDKVersion()} idaas-typescript-core-sdk/${corePackage.version} Node.js/${process.versions.node} OS(${process.platform}; ${process.arch})`;
       for (const custom of [undefined, null]) {
         const value = await requestUserAgent(undefined, custom);
-        assert(
-          value.startsWith(`AlibabaCloud (${process.platform}; ${process.arch}) Node.js/`),
-          value,
-        );
-        assert(value.includes(process.versions.node), value);
-        for (const marker of [
-          'AlibabaCloud ',
-          'Node.js/',
-          `${process.platform}; ${process.arch}`,
-          'idaas-typescript-core-sdk/' + corePackage.version,
-          'idaas-typescript-core-alibabacloud-authentication-plugin/' + getSDKVersion(),
-          'hostname/local-node',
-        ])
-          assert.equal(value.split(marker).length, 2, value);
+        assert(value.startsWith(expectedPrefix), value);
+        assert(!value.includes('AlibabaCloud'), value);
+        assert(!value.includes('TeaDSL'), value);
+        assert(value.includes(' hostname/local-node'), value);
       }
       assert.equal(getSDKVersion(), require('../package.json').version);
     } finally {
@@ -100,34 +91,35 @@ describe('Official OpenAPI User-Agent propagation', () => {
       userAgentDeploymentEnvironment: 'custom environment',
       userAgentHostname: 'node-alias',
     };
+    const expectedPrefix = `idaas-typescript-core-alibabacloud-authentication-plugin/${getSDKVersion()} idaas-typescript-core-sdk/${corePackage.version} Node.js/${process.versions.node} OS(${process.platform}; ${process.arch})`;
     for (const custom of [false, true]) {
       const value = await requestUserAgent(configuration, custom);
-      const prefix = custom
-        ? `idaas-typescript-core-sdk/${corePackage.version} (`
-        : 'AlibabaCloud (';
-      assert(value.startsWith(prefix), value);
-      for (const token of [
-        'app/app%2Fname',
-        'app-version/1.2.3-beta',
-        'deployment/custom%20environment',
+      assert(value.startsWith(expectedPrefix), value);
+      assert(!value.includes('AlibabaCloud'), value);
+      assert(!value.includes('TeaDSL'), value);
+      const expectedTokens = [
         'hostname/node-alias',
-        'idaas-typescript-core-sdk/' + corePackage.version,
-        'idaas-typescript-core-alibabacloud-authentication-plugin/' + getSDKVersion(),
-      ])
-        assert.equal(value.split(token).length, 2, value);
+        'app/app-name',
+        'app-version/1.2.3-beta',
+        'deployment/custom-environment',
+      ];
+      let cursor = expectedPrefix.length;
+      for (const token of expectedTokens) {
+        const index = value.indexOf(' ' + token, cursor);
+        assert(index >= cursor, `Expected ${token} in order within ${value}`);
+        cursor = index + token.length + 1;
+      }
       const disabled = await requestUserAgent(
         { ...configuration, userAgentHostnameEnabled: false },
         custom,
       );
       assert(!disabled.includes('hostname/'));
-      assert(disabled.includes('app/app%2Fname'));
+      assert(disabled.includes('app/app-name'));
       const override = await requestUserAgent({ ...configuration, userAgent: 'Legacy/9' }, custom);
-      assert(override.endsWith('Legacy/9'));
-      assert(!override.includes('app/app'));
-      assert(!override.includes('cloud-idaas-'));
+      assert.equal(override, 'Legacy/9');
     }
   });
-  it('keeps allowed diagnostic labels when it adds the plugin component', async () => {
+  it('enforces the 512-byte budget when adding the plugin component', async () => {
     for (const custom of [false, true]) {
       const value = await requestUserAgent(
         {
@@ -138,13 +130,15 @@ describe('Official OpenAPI User-Agent propagation', () => {
         },
         custom,
       );
-      assert(value.includes('app/' + 'a'.repeat(128)));
-      assert(value.includes('app-version/' + 'b'.repeat(128)));
-      assert(value.includes('deployment/' + 'c'.repeat(128)));
+      assert(Buffer.byteLength(value, 'utf8') <= 512, value);
+      assert(value.includes('app/' + 'a'.repeat(128)), value);
+      assert(value.includes('app-version/' + 'b'.repeat(128)), value);
+      assert(!value.includes('deployment/'), value);
       assert(
-        value.includes(
-          'idaas-typescript-core-alibabacloud-authentication-plugin/' + getSDKVersion(),
+        value.startsWith(
+          `idaas-typescript-core-alibabacloud-authentication-plugin/${getSDKVersion()} idaas-typescript-core-sdk/${corePackage.version} Node.js/`,
         ),
+        value,
       );
     }
   });
@@ -179,21 +173,26 @@ describe('Official OpenAPI User-Agent propagation', () => {
       fs.rmSync(fixture, { recursive: true, force: true });
     }
   });
-  it('forwards custom Core configuration while retaining the official SDK prefix', async () => {
+  it('replaces the default User-Agent cleanly when httpConfiguration.userAgent is configured', async () => {
     const value = await requestUserAgent({ userAgent: 'ExampleApp/3.0' });
-    assert(value.endsWith(' ExampleApp/3.0'), value);
-    assert(value.length > ' ExampleApp/3.0'.length);
+    assert.equal(value, 'ExampleApp/3.0');
   });
-  it('preserves the official SDK environment extension unless configuration overrides it', async () => {
+  it('ignores ALIBABA_CLOUD_USER_AGENT environment variable', async () => {
     const previous = process.env.ALIBABA_CLOUD_USER_AGENT;
     process.env.ALIBABA_CLOUD_USER_AGENT = 'LegacyApp/4.0';
     try {
       const inherited = await requestUserAgent();
-      assert(inherited.includes('idaas-typescript-core-sdk/' + corePackage.version));
-      assert(inherited.endsWith(' LegacyApp/4.0'));
+      assert(
+        inherited.startsWith(
+          `idaas-typescript-core-alibabacloud-authentication-plugin/${getSDKVersion()} idaas-typescript-core-sdk/${corePackage.version} Node.js/`,
+        ),
+        inherited,
+      );
+      assert(!inherited.includes('LegacyApp/4.0'), inherited);
+      assert(!inherited.includes('AlibabaCloud'), inherited);
+      assert(!inherited.includes('TeaDSL'), inherited);
       const explicit = await requestUserAgent({ userAgent: 'ConfiguredApp/5.0' });
-      assert(explicit.endsWith(' ConfiguredApp/5.0'));
-      assert(!explicit.includes('LegacyApp/4.0'));
+      assert.equal(explicit, 'ConfiguredApp/5.0');
     } finally {
       if (previous === undefined) delete process.env.ALIBABA_CLOUD_USER_AGENT;
       else process.env.ALIBABA_CLOUD_USER_AGENT = previous;
